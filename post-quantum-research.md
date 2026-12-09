@@ -1,6 +1,6 @@
 # Post-quantum signatures for the Cosmos ecosystem
 
-Research notes, 2026-12-09. Prompted by [cosmos/cosmos-sdk#26872](https://github.com/cosmos/cosmos-sdk/pull/26872).
+Research notes by Jay Tseng, 2026-12-09. Prompted by [cosmos/cosmos-sdk#26872](https://github.com/cosmos/cosmos-sdk/pull/26872).
 
 ## Summary
 
