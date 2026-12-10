@@ -4,23 +4,23 @@ Research notes by Jay Tseng, 2026-12-09. Prompted by [cosmos/cosmos-sdk#26872](h
 
 ## Summary
 
-* ML-DSA-65 is the safest signature scheme that is standardized today. It is not the most compact.
+* ML-DSA-65 is the most practical signature scheme standardized today. It is not the most compact.
 * FN-DSA (Falcon) is the only near-term scheme with similar verify speed and much smaller keys and signatures. Its standard (FIPS 206) is not final.
 * The smaller NIST round 3 candidates (MAYO, SNOVA, UOV, SQIsign) are years from a standard. HAWK was withdrawn after an attack.
 * In Cosmos the cost is bytes, not CPU, and it lands on validator commits because CometBFT does not aggregate signatures.
-* Aggregating post-quantum signatures needs a proof system. At 100 validators the smallest general proof saves at most 1.5x, less than switching to Falcon would.
-* Stored history can shrink about 137x: keep one copy of each commit and prune signatures between kept commits.
-* A post-quantum checkpoint every 100 blocks over a classical commit cuts block bytes 26x. Between checkpoints, safety is classical.
+* Aggregating post-quantum signatures needs a proof system. At 100 validators the smallest general proof (97-bit conjectured security) saves at most 1.5x, less than switching to Falcon would.
+* Stored commit history can shrink about 137x: keep one copy of each commit (3x) and prune signatures between kept commits.
+* A post-quantum checkpoint every 100 blocks over a classical commit cuts the commit bytes in each block 26x. Between checkpoints, safety is classical.
 * Falcon-1024 can be added beside ML-DSA-65 as another key type. The blocker is a stable Go implementation, not the SDK or CometBFT design.
 * Recommendation: keep ML-DSA-65 as the default, keep scheme agility, and add FN-DSA once FIPS 206 is final.
 
 ## What the PR is
 
-[cosmos/cosmos-sdk#26872](https://github.com/cosmos/cosmos-sdk/pull/26872) (open, by zmanian, closes [cosmos/cosmos-sdk#26871](https://github.com/cosmos/cosmos-sdk/issues/26871)) does not pick a signature scheme. ML-DSA-65 already shipped in v0.55 for validator keys ([cosmos/cosmos-sdk#26436](https://github.com/cosmos/cosmos-sdk/pull/26436)) and account keys ([cosmos/cosmos-sdk#26472](https://github.com/cosmos/cosmos-sdk/pull/26472)).
+[cosmos/cosmos-sdk#26872](https://github.com/cosmos/cosmos-sdk/pull/26872) (open with changes requested, marked experimental, by zmanian, closes [cosmos/cosmos-sdk#26871](https://github.com/cosmos/cosmos-sdk/issues/26871)) does not pick a signature scheme. ML-DSA-65 already shipped in v0.55 for validator keys ([cosmos/cosmos-sdk#26436](https://github.com/cosmos/cosmos-sdk/pull/26436)) and account keys ([cosmos/cosmos-sdk#26472](https://github.com/cosmos/cosmos-sdk/pull/26472)).
 
 The PR changes key derivation:
 
-* ML-DSA-65 account keys move to a PQHD (BIP85) path: `m/83696968'/505153'/coin_type'/201'/account'/index'`.
+* `keys add --key-type ml_dsa_65` derives on a PQHD (BIP85) path by default: `m/83696968'/505153'/coin_type'/201'/account'/index'`. `hd.MlDsa65` in Go stays on BIP44.
 * The scheme ID (`201'`) is part of the path, so post-quantum keys no longer share the secp256k1 BIP44 index space.
 * A later scheme becomes a new subtree. FN-DSA IDs are already reserved in the registry.
 * It is a CLI-breaking change. Keys created by v0.55 need `--legacy-bip44` to recover.
@@ -38,7 +38,7 @@ Benchmark from this repo (`crypto/keys/*`, Apple M4 Max, `go test -bench`):
 | | Sign | Verify |
 |---|---|---|
 | secp256k1 | 22 µs | 84 µs |
-| ML-DSA-65 | 160 µs | 85 µs |
+| ML-DSA-65 | about 300 µs (150 to 750 µs, key-dependent) | 85 µs |
 
 Why it is a reasonable default:
 
@@ -65,7 +65,7 @@ NIST level is the security category. Levels 1, 3 and 5 mean at least as hard to 
 | SNOVA (24,5,4) | NIST round 3 | 1 | 1,016 | 248 | 1.7 | 1.2 |
 | UOV Ip-pkc | NIST round 3 | 1 | 43,576 | 128 | 2 | 0.3 |
 | SQIsign I | NIST round 3 | 1 | 65 | 148 | 50 | 300 |
-| HAWK-512 | Withdrawn | 1 | 1,024 | 555 | 1.2 | 0.25 |
+| HAWK-512 | Withdrawn | 1 claimed | 1,024 | 555 | 1.2 | 0.25 |
 | SLH-DSA-128s | FIPS 205 | 1 | 32 | 7,856 | 40 | 14,000 |
 
 ### FN-DSA (Falcon)
@@ -73,6 +73,7 @@ NIST level is the security category. Levels 1, 3 and 5 mean at least as hard to 
 The real candidate. Falcon-512 is about 3.4x smaller than ML-DSA-65 (public key plus signature), and verification is integer-only and faster.
 
 * Signing needs floating-point Gaussian sampling, which is hard to make side-channel safe. Emulated floating point is about 20x slower.
+* NIST's September 2026 plan has draft FIPS 206 specify fixed-point arithmetic for key generation and signing, so FN-DSA will differ from today's Falcon.
 * There is no category 3 parameter set, only 1 and 5.
 * NIST's PQC project page (updated 2026-12-09) still lists Falcon as "underway", with no FIPS 206 published.
 * Falcon has no workable HD public derivation.
@@ -92,7 +93,7 @@ Measured on an Apple M4 Max with liboqs 0.17.0 (NEON builds, one core, 3-second 
 * Falcon-1024 verifies as fast as ML-DSA-65, signs 2.8x slower, and generates keys about 275x slower.
 * Falcon-512 verifies about 1.9x faster than ML-DSA-65.
 * Published Intel numbers agree on verify and put Falcon-1024 signing about 1.5x slower than AVX2 ML-DSA-65.
-* The Go ML-DSA-65 code in this repo is 2x to 3x slower than liboqs for the same scheme. The table compares schemes, not what a chain runs today.
+* The Go ML-DSA-65 code in this repo is about 3x slower to verify and roughly 4x slower to sign than liboqs for the same scheme. The table compares schemes, not what a chain runs today.
 
 ### Multivariate (MAYO, SNOVA, UOV)
 
@@ -100,7 +101,7 @@ The best sizes, with verify in the same range as ML-DSA. Round 3 runs about two 
 
 ### HAWK
 
-It was the ideal fit: Falcon-like sizes and no floating point. The team withdrew it from the NIST process in July 2026 after a key-recovery attack. This is the argument against adopting unstandardized schemes.
+It was the ideal fit: Falcon-like sizes and no floating point. The team withdrew it from the NIST process in July 2026 after a key-recovery attack cut its estimated security from about 2^150 to 2^108. This is the argument against adopting unstandardized schemes.
 
 ### SQIsign
 
@@ -126,37 +127,37 @@ Validator commits carry the cost, because CometBFT does not aggregate signatures
 
 ## Aggregating validator signatures
 
-Aggregation is hard, and at Cosmos validator-set sizes it saves little. No standardized post-quantum scheme has BLS-style algebra, so signatures cannot be added together. Every working approach proves "N signatures were verified" inside a SNARK or STARK.
+Aggregation is hard, and at Cosmos validator-set sizes it saves little. No standardized post-quantum scheme has BLS-style algebra, so signatures cannot be added together. Every measured approach proves "N signatures were verified" inside a proof system.
 
 | Route | Reported result | Status |
 |---|---|---|
-| Hash-based XMSS + zkVM (Ethereum leanVM) | 1,300 signatures: 204 KiB proof, 0.4 s to prove, 2.7 GiB RAM, ~5 ms to verify | Prototype, parameters not final |
-| Falcon-512 + LaBRADOR lattice proof | 10,000 signatures: 74 KB proof, 6 s to prove and 2.7 s to verify on one thread | Research |
-| Falcon-512 + Aerie | 32,768 signatures: 42.1 B per signature with salts, 0.65 s to prove | Paper, 2026 |
-| ML-DSA + lattice commitment (Akita) | 32,768 ML-DSA-44 signatures: 49.2 B each, 2.7 s on 16 cores. ML-DSA-87: 82.7 B each, 4.1 s | Paper, 2026, classical security proof |
-| ML-DSA-87 + hash-based proof (Geode) | 65,536 signatures: 127 B each (8.3 MB in total), 11 to 52 minutes to prove | Paper, 2026, not independently reviewed |
-| ML-DSA-87 in a general zkVM | One signature: 9.4 MB proof in 21 minutes (RISC Zero), 96 MB in 4.5 minutes (SP1) | Forum benchmark, proof mode not stated |
-| General zkVM, final compressed proof | 218 KiB (RISC Zero, 97-bit conjectured), 533 KiB (Stwo, 96-bit conjectured), 870 KiB to 1.21 MiB (SP1, 100-bit proven) | Measured, same size for any program |
-| pqSTARK (BNB Chain test) | 43:1 compression on validator signatures | Test report, read through press coverage |
+| Hash-based XMSS + zkVM (Ethereum leanVM) | 1,300 signatures: 204 KiB proof, 0.4 s to prove, 2.7 GiB RAM, ~5 ms to verify | Prototype, 62-bit quantum soundness, parameters not final |
+| Falcon-512 + LaBRADOR lattice proof | 10,000 signatures: 74 KB for the proof alone, 6 s to prove and 2.7 s to verify on one thread | Research |
+| Falcon-512 + Aerie | 32,768 signatures: 42.1 B per signature with salts, 0.65 s to prove | Preprint, 2026, classical security proof |
+| ML-DSA + lattice commitment (Akita) | 32,768 ML-DSA-44 signatures: 49.2 B each, 2.7 s on 16 cores. ML-DSA-87: 82.7 B each, 4.1 s | Preprint, 2026, classical security proof |
+| ML-DSA-87 + hash-based proof (Geode) | 65,536 signatures: 127 B each (8.3 MB in total), 11 to 52 minutes to prove, depending on the prover | Preprint, 2026, not independently reviewed |
+| ML-DSA-87 in a general zkVM | One signature: 9.4 MB proof in 21 minutes (RISC Zero), 96 MB in 4.5 minutes (SP1) | Forum benchmark, proof mode and hardware not stated |
+| General zkVM, final compressed proof | 218 KiB (RISC Zero, 97-bit conjectured), 533 KiB (Stwo, 96-bit conjectured), 1.21 MiB (SP1, 100-bit proven; its 870 KiB shrink proof is not returned by the API) | Measured, excluding public inputs |
+| pqSTARK (BNB Chain test) | Six ML-DSA-44 signatures: 14.5 KB to about 340 B (43:1) | Test report, no prover or security detail |
 
 ### Why it is hard
 
-* **ML-DSA is hard to aggregate.** SHAKE hashing is costly inside a proof. Two 2026 papers aggregate ML-DSA signatures, but report only batches of 32,768 or more. Ethereum is moving validators to hash-based signatures instead.
+* **ML-DSA is hard to aggregate.** SHAKE hashing is costly inside a proof. Two 2026 preprints aggregate ML-DSA signatures; their headline figures are for 32,768 signatures or more. Ethereum is moving validators to hash-based signatures instead.
 * **Folding did not help.** Folding XMSS verifications needs at least 7.1M constraints per signature and did not beat plain recursion in leanVM.
 * **CometBFT votes differ per validator.** Each precommit signs its own timestamp (`CanonicalVote.Timestamp`), so validators do not sign identical bytes and the proof must take every timestamp as input.
 
 ### What it would save in Cosmos
 
-* A general zkVM proof is 218 KiB to 1.21 MiB whatever it proves. It must replace 68 to 384 ML-DSA-65 signatures just to break even.
-* With 100 validators the signatures total 331 KB, so the smallest proof saves 1.5x and the others are larger than the commit.
-* Proving one ML-DSA-87 signature in a zkVM took 4.5 to 21 minutes. That does not fit a 6-second block.
-* The dedicated ML-DSA aggregators reach 49 to 127 B per signature, but no source reports a batch below 32,768. None reports ML-DSA-65.
-* A raw Falcon-512 commit (about 67 KB) is smaller than any of these proofs.
-* Aggregation pays at Ethereum scale, where about 900,000 validators would produce about 90 MB of ML-DSA-65 signatures per slot.
+* A general zkVM proof is 218 KiB to 1.21 MiB before public inputs. It must replace 68 to 384 ML-DSA-65 signatures just to break even.
+* With 100 validators the signatures total 331 KB, so the smallest proof (218 KiB, 97-bit conjectured security) saves 1.5x and the others are larger than the commit.
+* Proving one ML-DSA-87 signature in a general zkVM took 4.5 to 21 minutes on unstated hardware. At that rate it does not fit a 6-second block.
+* The dedicated ML-DSA aggregators reach 49 to 127 B per signature at 32,768 signatures or more. No measured ML-DSA-65 figure was found. BNB's report claims six ML-DSA-44 signatures shrink to about 340 B but gives no prover or security detail.
+* A raw Falcon-512 commit (about 67 KB) is smaller than any general zkVM proof.
+* Aggregation pays at Ethereum scale, where about 28,000 of roughly 900,000 validators vote per slot, about 90 MB of ML-DSA-65 signatures.
 
 ### Drawbacks
 
-* **Prover on the consensus path:** someone must build the proof every block. Proving takes 0.4 to 6 s and several GiB of RAM for XMSS and Falcon, and minutes for ML-DSA in a general zkVM. Neither fits short block times.
+* **Prover on the consensus path:** someone must build the proof every block. Dedicated provers take 0.4 to 6 s (RAM is reported only for leanVM, 2.7 GiB). A general zkVM took minutes for one ML-DSA signature.
 * **New trust assumption:** a soundness bug in the proof system forges a whole quorum, not one signature. LaBRADOR's security proofs rely on rewinding, whose post-quantum standing is unclear.
 * **Gossip is not reduced:** individual votes still travel the network at full size. Only the stored commit and light-client data shrink.
 * **Stateful keys:** XMSS keys are one-time per slot and reuse breaks them, a risk for validator failover and HSMs.
@@ -166,7 +167,7 @@ Aggregation is hard, and at Cosmos validator-set sizes it saves little. No stand
 
 ## Reducing the size impact
 
-The target was 100x fewer post-quantum bytes. Stored history can get there. Block bytes reach about 26x, and only by not signing every block with ML-DSA. If every validator signs every block with a post-quantum key, the best available is Falcon-512, about 5x.
+The target was 100x fewer post-quantum bytes. Stored commit history can get there. Commit bytes in each block reach about 26x, and only by not signing every block with ML-DSA. If every validator signs every block with a post-quantum key, the best available is Falcon-512, about 5x.
 
 ### Measured sizes
 
@@ -176,11 +177,11 @@ Encoded with CometBFT v0.40.0 and generated keys. 100 validators unless stated.
 |---|---|---|
 | Commit | 10.6 KB | 335 KB |
 | Commit trimmed to 67 signatures | 7.7 KB | 225 KB |
-| Commit with signer flags only | 4.0 KB | 4.0 KB |
+| Commit with signatures removed (flag, address and timestamp kept) | 4.0 KB | 4.0 KB |
 | Validator set | 6.9 KB | 201 KB |
 | IBC update (commit, two validator sets) | 24.8 KB | 738 KB |
-| Light-client attack evidence | 20.2 KB | 735 KB |
-| Same evidence, 180 validators | 41.6 KB | 1.32 MB |
+| Light-client attack evidence, all validators signing | about 24 KB | 735 KB |
+| Same evidence, 180 validators | about 44 KB | 1.32 MB |
 
 ### Where the bytes go
 
@@ -196,12 +197,12 @@ Encoded with CometBFT v0.40.0 and generated keys. 100 validators unless stated.
 | 1 | Store each commit once | Node-local | 3x on commit storage |
 | 1 | Relayer trims the commit to the smallest two-thirds subset, and the client keeps the validator set | Relayer, then ibc-go | 3.3x per IBC update (738 to 226 KB) |
 | 1 | Send the last commit as short IDs and fetch on a miss | P2P, opt-in | About 1.5x on the wire (estimate) |
-| 2 | Prune commit signatures between kept commits and keep the signer flags | New blocksync mode | 137x on commit storage, keeping every 100th commit |
-| 3 | Post-quantum checkpoint every N blocks over an ed25519 commit per block | App level, with vote extensions | 26x on block bytes at N = 100, capped at 32x |
-| 4 | Aggregated classical commit (BLS) with post-quantum checkpoints | Large CometBFT change | About 138x (estimate) |
+| 2 | Prune commit signatures between kept commits and keep the signer record (flag, address, timestamp) | New blocksync mode | 137x on commit storage including step 1 (about 46x on its own), keeping every 100th commit |
+| 3 | Post-quantum checkpoint every N blocks over an ed25519 commit per block | App level, with vote extensions | 26x on commit bytes in each block at N = 100, capped at 32x |
+| 4 | Aggregated classical commit (BLS) with post-quantum checkpoints | Large CometBFT change | About 138x on commit bytes per block (estimate) |
 
-* **Step 2:** storage falls from 1.0 MB to 7.3 KB per block, about 38 GB a year. An ed25519 chain stores 167 GB a year today. The signer flags stay because slashing and reward replay need them. A syncing node follows the hash chain back from a kept commit.
-* **Steps 2 and 3 together:** signatures behind the last checkpoint can be pruned. History then costs 6.2 KB per block, 162x less than today's 1.0 MB.
+* **Step 2:** storage falls from 1.0 MB to 7.3 KB per block, about 38 GB a year. An ed25519 chain stores 167 GB a year today. The signer record (flag, address, timestamp) stays because slashing and reward replay need it. A syncing node follows the hash chain back from a kept commit.
+* **Steps 2 and 3 together:** signatures behind the last checkpoint can be pruned. History then costs 6.2 KB per block, 162x less than the 1.0 MB of three ML-DSA-65 copies.
 * **Step 3 and old chains:** the ed25519 commit stays in every block, so IBC counterparties that have not upgraded keep working.
 * **Step 4:** the BLS commit size (about 0.2 KB) is an estimate. It needs every validator to sign the same bytes, which v0.40.0 votes do not.
 
@@ -212,23 +213,24 @@ Tested with a prototype app on CometBFT v0.40.0: four validators, ML-DSA-65 keys
 * Validators keep their ed25519 consensus keys and register an ML-DSA-65 key in an app module.
 * Every Nth block is a checkpoint height. Once that block is final, each validator signs its hash with ML-DSA in the vote extension of the next block.
 * The following proposer packs signatures from more than two thirds of the voting power into one checkpoint transaction.
-* Every validator checks it in `ProcessProposal`: registered keys, no repeated signer, more than two thirds of the power, the right chain and height, and the same hash it finalized itself.
-* In the prototype every checkpoint landed two blocks after its height, with the same hash on all four nodes. Nine kinds of bad checkpoint were rejected.
+* The prototype checks it in `ProcessProposal`: registered keys, no repeated signer, more than two thirds of the power, the right chain and height, and the same hash the node finalized itself.
+* That check is not enough once classical keys break. A forged classical commit can land a block that honest apps rejected. A real design must verify the checkpoint where it is recorded (`FinalizeBlock`, treating an invalid one as a no-op), and clients must verify the ML-DSA signatures, never only inclusion.
+* In the prototype every checkpoint landed two blocks after its height, matching the block hash on each of the four nodes. Nine kinds of bad checkpoint were rejected.
 
 Rules the design depends on:
 
-* **Sign only final blocks.** Babylon's BLS checkpoints sign the block being voted on. That fails when the checkpoint must outlive broken consensus keys. CometBFT lets a validator precommit a second block in a later round once it sees two thirds of the prevotes for it, and broken keys can forge those prevotes. A test reproduced it: one honest validator produced valid ML-DSA signatures over two blocks at one height.
-* **Sign once.** A validator signs one hash per checkpoint height and must persist that record, like the double-sign guard on its consensus key. Two conflicting checkpoints then need one third of the post-quantum power to sign twice, which is slashable.
-* **Empty extensions stay valid.** A validator with nothing to sign still votes, so a missing checkpoint signature cannot stop blocks.
-* **Retry.** If a checkpoint does not land, validators sign the same hash again in later blocks.
+* **Sign only final blocks.** Babylon's BLS checkpoints sign the block being voted on. That fails when the checkpoint must outlive broken consensus keys. CometBFT lets a validator precommit a second block in a later round once it sees two thirds of the prevotes for it, and broken keys can forge those prevotes. A test reproduced the mechanic: one honest validator, signing in-flight, produced valid ML-DSA signatures over two blocks at one height through a normal relock.
+* **Sign once, on one chain.** A validator signs one hash per checkpoint height and must persist that record, like the double-sign guard on its consensus key. It must also sign only chains that contain every hash it signed before. Rolling back past a signed checkpoint and signing the other fork is equivocation, even with no double sign at one height. Two conflicting checkpoints then need one third of the post-quantum power to break a rule, which can be proven and slashed.
+* **Empty extensions stay valid.** A validator with nothing to sign still votes, so a missing checkpoint signature cannot stop blocks. A non-empty invalid extension gets the whole precommit rejected. Precommits that arrive after the commit skip `VerifyVoteExtension`, so the proposer must re-check each signature, as the prototype does.
+* **Retry.** If a checkpoint does not land, validators sign the same hash again in later blocks. The prototype stops retrying a height once the next checkpoint height is reached.
 
 The trade-off:
 
 * **Between checkpoints, safety is classical.** Validator keys live for years. An attacker with a quantum computer breaks them offline, then signs as the validators.
-* **The damage is bounded.** That attacker can fork or stall the newest blocks. At most one fork gets the next checkpoint, and nodes on the other roll back up to N blocks.
+* **The damage is bounded, but recovery is manual.** That attacker can fork or stall the newest blocks, and can stall checkpoints by splitting honest validators across forks. At most one fork can get a checkpoint; none may. Recovery can exceed N blocks, because a fork can start just after the last checkpoint and resolve only when the next one lands. CometBFT's rollback command undoes one height at a time.
 * **Who is protected:** history, light clients and IBC clients that follow checkpoints. A user who needs post-quantum finality waits for the next checkpoint.
 * **N is a governance setting.** N = 1 is ML-DSA on every block, at full cost.
-* **Prior art:** Algorand's state proofs use the same model, with Falcon signatures over classical consensus.
+* **Prior art:** Algorand's state proofs are similar: Falcon signatures every 256 rounds over classical consensus, for light clients, with a 30% weight threshold.
 
 Cost per block at 100 validators and N = 100:
 
@@ -238,29 +240,29 @@ Cost per block at 100 validators and N = 100:
 | ed25519 commit | 10.6 KB |
 | Checkpoint transaction (67 signatures, 223 KB) spread over 100 blocks | 2.2 KB |
 | Total in the block | 12.8 KB, 26x smaller |
-| Extended commit each node stores for vote extensions | 17.4 KB, and 349 KB at a checkpoint |
+| Extended commit each node stores for vote extensions | 17.3 KB, and 349 KB at a checkpoint |
 
-* **Vote extensions are not free.** Once enabled, every precommit carries a 64-byte extension signature, and CometBFT stores an extended commit per height until the block is pruned. Counting stored bytes, the gain falls from 26x to about 18x.
+* **Vote extensions are not free.** Once enabled, every precommit carries a 64-byte extension signature, and CometBFT stores an extended commit per height until pruning passes the evidence window. Counting stored bytes (three commit copies plus the extended commit), the gain falls from 26x to about 18x.
 * **Alternative:** send checkpoint signatures as ordinary transactions. That avoids the extended commit but depends on the mempool. Not tested.
 
 ### Transactions
 
-* **Session keys:** one ML-DSA signature authorizes a short-lived classical key. At 100 transactions per session that is about 34x, with the same classical window as checkpoints.
-* **Proof aggregation:** the measured results are 36x to 56x on ML-DSA signatures, at 32,768 signatures or more. None reaches 100x.
-* **Falcon-512:** a flat 5x. Aggregated with Aerie it is 42 B per signature, 79x smaller than a raw ML-DSA-65 signature.
+* **Session keys:** one ML-DSA signature authorizes a short-lived classical key. At 100 transactions per session that is about 34x (8.4x at 10 transactions, ceiling 51.7x), with the same classical window as checkpoints.
+* **Proof aggregation:** the measured results are 36x to 56x on ML-DSA-44 and ML-DSA-87 signatures, at 32,768 signatures or more. No ML-DSA-65 figure was found. None reaches 100x.
+* **Falcon-512:** a flat 5x. Aggregated with Aerie it is 42 B per signature at 32,768 signatures, 16x smaller than raw Falcon-512.
 
 ### Limits to design for
 
-* **Evidence size.** Light-client attack evidence carries a commit and a validator set. The evidence and peer message limits are 1 MiB, and the RPC body limit is 1 MB. With ML-DSA-65 at 100 validators the evidence is over the RPC limit as JSON, the path light clients use to report it. At 180 validators, with all of them signing, it is over the 1 MiB limits. In tests a node accepted such evidence locally, but it was never proposed in a block and never reached a peer. Evidence needs the same trimming as commits, or limits that scale with the key type.
-* **Forged slashing.** Evidence signed with classical keys must expire within one or two checkpoints. Otherwise broken keys allow forged slashing later.
-* **Pruning.** Signature pruning must stay behind the evidence window and the last checkpoint.
-* **Compact relay.** A validator can send different valid signature bytes to different peers and force fallback fetches. The worst case is today's size.
-* **Small blocks.** CometBFT panics when `Block.MaxBytes` cannot hold the header, commit and evidence reserve. An ML-DSA-65 commit takes 335 KB of it at 100 validators.
+* **Evidence size.** Light-client attack evidence carries a commit, a validator set and the list of byzantine validators. The evidence and peer message limits are 1 MiB, and the RPC body limit is 1 MB. The table shows the worst case, where every validator signs and is byzantine. With ML-DSA-65 at 100 validators that is over the RPC limit as JSON, the path light clients use to report it. With 67 signers and 34 byzantine validators it is 494 KB. From about 143 validators, with all of them signing, it is over the 1 MiB limits. In tests a node accepted such evidence locally, but it was never proposed in a block and never reached a peer. Evidence needs the same trimming as commits, or limits that scale with the key type.
+* **Forged slashing.** Once classical keys break, an attacker can forge fresh double-sign evidence and get honest validators slashed and tombstoned. A short evidence window does not prevent it. The checkpoint quorum should be measured against the validator set fixed at the previous checkpoint, and classical-key evidence should not change that set. This is reasoning, not tested.
+* **Pruning.** Signature pruning must stay behind the evidence window and the last verified checkpoint.
+* **Compact relay.** A validator can send different valid signature bytes to different peers and force fallback fetches. The worst case is today's size plus the short IDs and one extra round trip.
+* **Small blocks.** CometBFT panics when `Block.MaxBytes` cannot hold the header, commit and evidence reserve. v0.40.0 reserves about 336 KB for the commit at 100 validators whatever the key type.
 
 ### Rejected
 
 * **Classical prevotes with post-quantum precommits:** forged prevotes can unlock validators after a commit.
-* **Hash-based one-time signatures:** no smaller than Falcon-512.
+* **Hash-based stateful signatures:** they can be smaller (Blockstream's SHRINCS reports 324 B), but the signer must keep state and a key signs few times.
 * **Signing committees:** they weaken the two-thirds threshold.
 
 ### Order of work
@@ -279,19 +281,19 @@ It is possible. ML-DSA-65 is already a key type in SDK v0.55 and CometBFT v0.40.
 | Layer | Changes |
 |---|---|
 | CometBFT | New `crypto/falcon1024` package, field 6 in the `PublicKey` oneof (`keys.proto`), `crypto/encoding/codec.go`, a registry entry in `types/params.go`, e2e wiring |
-| SDK | New `crypto/keys/falcon1024` package and proto, codec registration (amino, proto, CometBFT conversion, multisig), a `SigVerifyCostFalcon1024` auth param with a case in `x/auth/ante/sigverify.go`, keyring and HD algo, genutil, testnet and PoA wiring |
+| SDK | New `crypto/keys/falcon1024` package and proto, codec registration (amino, proto, CometBFT conversion, multisig), a `SigVerifyCostFalcon1024` auth param with a case in `x/auth/ante/sigverify.go`, an x/auth params migration with a consensus version bump, keyring and HD algo, genutil, testnet and PoA wiring |
 
 * **Size limits need no change.** `MaxSignatureSize` is the largest across schemes, already 3,309 B for ML-DSA-65. The commit and remote-signer limits derive from it.
 * **Both schemes can coexist.** `ValidatorParams.PubKeyTypes` is a list, so a chain can allow both key types.
-* **Accounts need only the SDK.** Validator keys need both repos.
-* **Gas:** verify CPU matches ML-DSA-65, so a similar verify cost fits. The byte cost drops with the signature size.
+* **Accounts need only the SDK if it imports the Falcon library directly.** The ML-DSA-65 account key wraps CometBFT's package. Validator keys need both repos.
+* **Gas:** in liboqs, verify time matches ML-DSA-65. Benchmark the Go implementation before setting the cost. The byte cost drops with the signature size.
 
 ### Blockers
 
 * **No library in the current dependencies.** circl v1.6.3, which CometBFT uses for ML-DSA, and the Go 1.27 standard library have no Falcon.
-* **The one full Go implementation is unstable.** `pornin/go-fn-dsa` states it is not the final FN-DSA and will break compatibility until v1.0, after the standard. It has no releases and mentions no audit. `Indra4091/falconGo` is verify-only and was last published in February 2024.
+* **The one full Go implementation is unstable.** `pornin/go-fn-dsa` states it is not the final FN-DSA and will break compatibility until v1.0, after the standard. Its only versions are pre-1.0 tags (latest v0.3.0), and it mentions no audit. `Indra4091/falconGo` is verify-only and was last published in February 2024.
 * **cgo is the alternative.** Wrapping a C library puts C code on the consensus path.
-* **The standard is not final.** If FIPS 206 changes an encoding, a library upgrade becomes consensus-breaking.
+* **The standard is not final.** If FIPS 206 changes an encoding, a library upgrade becomes consensus-breaking. NIST's September 2026 plan already moves key generation and signing to fixed-point arithmetic.
 
 ### Risks to design for
 
@@ -304,7 +306,7 @@ It is possible. ML-DSA-65 is already a key type in SDK v0.55 and CometBFT v0.40.
 
 ### Payoff
 
-A 100-validator commit drops from about 331 KB to about 128 KB (2.6x) at the same verify CPU.
+A 100-validator commit drops from about 331 KB to about 128 KB (2.6x) at similar verify CPU in liboqs.
 
 ## What other chains do
 
@@ -315,32 +317,33 @@ A 100-validator commit drops from about 331 KB to about 128 KB (2.6x) at the sam
 | QRL | XMSS (hash-based) | Live since 2018; QRL 2.0 adds ML-DSA, not yet on mainnet |
 | Sui | ML-DSA-65 for accounts, SLH-DSA-128s for vaults | Testnet since November 26, 2026; mainnet targeted Q1 2027 |
 | Aptos | SLH-DSA-SHA2-128s (AIP-137) | Accepted, devnet only, opt-in |
-| Solana | Falcon | Anza and Firedancer both picked it; mainnet asset protection targeted by March 31, 2027 |
-| BNB Chain | ML-DSA-44 for transactions, pqSTARK for vote aggregation | Migration report May 2026, testnet tooling |
-| Tron | Not stated in the sources found | On Nile testnet |
-| Ethereum | Any scheme for accounts; hash-based leanXMSS for consensus | EIP-8141 scheduled for the Hegotá fork (2027); target reportedly moved up to end of 2027 |
+| Solana | Falcon-512 leading candidate, not committed; recovery keys under Falcon-512, ML-DSA-44 and SLH-DSA-128s | Planned: asset protection by March 31, 2027; hash-based consensus by end of 2027 |
+| BNB Chain | ML-DSA-44 for transactions, pqSTARK for vote aggregation | Test report May 2026; BEP-713 roadmap (December 3, 2026) targets testnet verification tools by January 2027, no mainnet date |
+| Tron | FN-DSA-512 (Falcon) and ML-DSA-44 | On Nile testnet since June 30, 2026; each scheme needs its own governance vote |
+| Ethereum | Any scheme for accounts; hash-based leanXMSS for consensus | EIP-8141 (draft) scheduled for the Hegotá fork; the Ethereum Foundation targets December 2029; an Ethlabs proposal for 2027 (pqai27) is not adopted |
 | Bitcoin | Undecided | BIP-360 is a draft that hides public keys but adds no post-quantum signature |
-| Polkadot | Hash-based first, then hybrid Falcon | Open proposal |
-| Hedera | Not stated | Node communications first, user keys in 2027 |
-| Avalanche, Cardano | Not chosen | Working group and evaluation only |
+| Polkadot | Hash-based (SLH-DSA) first, then hybrid Falcon | Draft RFC |
+| Hedera | FN-DSA (Falcon) once FIPS 206 is final | Planned: node TLS first, then hybrid Ed25519 + FN-DSA event signing, then a user key type |
+| Avalanche | ML-DSA prototype for EVM signature verification | Prototype and proposal, December 2026 |
+| Cardano | Not chosen; a draft proposes ML-DSA-44 | Roadmap published December 3, 2026 |
 
 Patterns:
 
-* **ML-DSA camp:** Cosmos, NEAR, Sui (ML-DSA-65), BNB Chain (ML-DSA-44).
-* **Falcon camp:** Algorand, Solana, Polkadot. They accept the unfinished standard for smaller signatures.
-* **Hash-based camp:** Ethereum consensus, Aptos, QRL, Sui vaults.
+* **ML-DSA camp:** Cosmos, NEAR, Sui (ML-DSA-65), BNB Chain (ML-DSA-44), Avalanche (prototype).
+* **Falcon camp:** Algorand ships Falcon before the standard is final, and Tron's testnet build carries it beside ML-DSA-44. Hedera plans it once FIPS 206 is final. Polkadot's draft adds it after a hash-based first step. Solana leans to Falcon-512 but has not committed.
+* **Hash-based camp:** Ethereum consensus, Solana consensus (planned), Aptos, QRL, Sui vaults.
 * **Account migration:** NEAR and Algorand let an existing account switch to a post-quantum key without changing its address. Cosmos has no in-place account migration.
 * **Consensus aggregation:** Ethereum and BNB Chain plan to aggregate post-quantum validator signatures with a zkVM or STARK. CometBFT has none.
 * **Solana today:** the only live option is the Winternitz Vault, a hash-based program that needs no protocol change. The Falcon syscall proposal (SIMD-0461) was closed unmerged in June 2026.
-* **Ethereum accounts:** EIP-8141 ships no cryptography. It lets each account verify whatever scheme it chooses. The ML-DSA and Falcon precompile proposals (EIP-8051, EIP-8052) were still drafts in the sources found.
+* **Ethereum accounts:** EIP-8141 ships no cryptography. It lets each account verify whatever scheme it chooses. The ML-DSA and Falcon precompile proposals (EIP-8051, EIP-8052) are still in research, and an ML-DSA precompile proposal (EIP-8355) was declined for Hegotá.
 
 ## Recommendation
 
-* Keep ML-DSA-65 as the default. It is the only finalized lattice scheme with simple constant-time signing.
+* Keep ML-DSA-65 as the default. ML-DSA is the only finalized lattice signature standard, and its signing uses integers only.
 * Treat scheme agility as the real requirement. The PQHD derivation in the PR provides it for accounts.
 * Add FN-DSA as a second key type once FIPS 206 is final, starting with validator consensus keys where the byte cost multiplies.
 * Before that, offer Falcon-1024 only as an opt-in, experimental key type with a versioned name.
-* Skip ML-DSA-44. It saves only 29% and drops to category 2.
+* Skip ML-DSA-44. It saves only 27% per signature (29% with the public key) and drops to category 2.
 * Do not build consensus signature aggregation now. A smaller signature is the cheaper lever at Cosmos validator-set sizes. Revisit once Ethereum's lean consensus ships.
 * For size, start with the node-local savings: store commits once and trim IBC updates. Then prune old signatures. Offer post-quantum checkpoints as an option with a stated classical window, not as the default.
 * Watch the gap other chains are closing on accounts: in-place key migration.
@@ -348,14 +351,14 @@ Patterns:
 ## Caveats
 
 * Relative timings come from Cloudflare's table and are rough. The absolute numbers are from one machine.
-* FIPS 206 status: secondary sources disagree on whether a public draft exists. NIST's own page lists no publication.
+* FIPS 206 status: no public draft was found, and NIST's own page lists no publication. NIST's September 2026 plan moves key generation and signing to fixed-point arithmetic, so the final FN-DSA will differ from the Falcon measured here.
 * The chain survey relies mostly on crypto news coverage, not project specs. Treat dates as targets that may slip.
 * The liboqs Falcon build signs with hardware floating point. A side-channel-safe build with emulated floating point would sign slower than measured.
 * The Falcon commit sizes are arithmetic (validators x signature size), not measurements.
-* Aggregation figures come from repository READMEs, paper abstracts, forum posts and press coverage of BNB's report. None is an audited benchmark, and the leanVM numbers vary between repository copies. The Akita ML-DSA result has a classical security proof only.
-* The size-reduction figures use CometBFT v0.40.0 encoders with generated keys. Yearly storage is arithmetic. The BLS and compact-relay gains are estimates.
-* The checkpoint prototype is a test app on an in-process network of four validators. It keeps the sign-once record in memory, and does not cover validator-set changes, slashing or the retry path. No light client or IBC client verifies checkpoints yet.
-* The evidence test used default limits, on the peer gossip path and the RPC path.
+* Aggregation figures come from repository READMEs, paper abstracts, forum posts and BNB's report. None is an audited benchmark, and the leanVM numbers vary between repository copies. The Aerie and Akita results are preprints with classical random-oracle proofs only. The ePrint PDFs could not be opened, so their figures come from abstract pages and READMEs.
+* The size-reduction figures use CometBFT v0.40.0 encoders with generated keys. Evidence sizes vary by about 1 KB between runs. Yearly storage is arithmetic. The BLS and compact-relay gains are estimates.
+* The checkpoint prototype is a test app on an in-process network of four validators. It keeps the sign-once record in memory, and does not cover validator-set changes, slashing, crash recovery or the retry path. It enforces checkpoints only in `ProcessProposal`, and a follow-up test showed a forged classical commit then records a checkpoint nobody signed. The tests do not assert that the nodes agree with each other, which check rejects each bad checkpoint, or a signer address that is not registered. No light client or IBC client verifies checkpoints yet.
+* The evidence test used default limits, on the peer gossip path and the RPC path. The RPC test asserts only that an error comes back. The libp2p transport was not tested.
 * The accountability and stateful-key drawbacks are reasoning from how the schemes work. No source found covers slashing with aggregated proofs.
 * The Falcon-1024 change list comes from reading the ML-DSA-65 code paths in the SDK and CometBFT v0.40.0. Nothing was built or tested, and mixed validator sets were not traced past param validation.
 * The Falcon-1024 design risks are reasoning, not sourced. Which signers and hardware wallets already support Falcon was not checked.
@@ -372,7 +375,7 @@ Patterns:
 * [NIST: round 3 additional signatures](https://csrc.nist.gov/projects/pqc-dig-sig/round-3-additional-signatures)
 * [NIST: Post-Quantum Cryptography project](https://csrc.nist.gov/projects/post-quantum-cryptography)
 * [The Qubit Report: HAWK withdrawn](https://thequbitreport.com/security-policy/2026/08/13/hawk-lattice-signature-scheme-withdrawn-from-nist-round-3-after-ai-assisted-key-recovery-attack/)
-* [Algorand: post-quantum track record](https://algorand.co/technology/post-quantum)
+* [Algorand: post-quantum track record](https://algorand.co/post-quantum-track-record-algorand)
 * [TokenPost: Algorand 2.7 million post-quantum transactions](https://www.tokenpost.com/news/technology/34563)
 * [Crypto Briefing: NEAR post-quantum key support](https://cryptobriefing.com/near-protocol-post-quantum-key-support/)
 * [Crypto Briefing: Sui quantum-safe roadmap](https://cryptobriefing.com/sui-quantum-safe-post-quantum-signatures/)
@@ -392,10 +395,10 @@ Patterns:
 * [leanEthereum/leanVM](https://github.com/leanEthereum/leanVM)
 * [Lean Consensus: 2026 Plan](https://hackmd.io/@tcoratger/ryS1ElrWbx)
 * [ethresear.ch: folding vs full-verifier recursion in leanVM](https://ethresear.ch/t/folding-vs-full-verifier-recursion-for-pq-signature-aggregation-in-leanvm-measurements-and-negative-results/26227)
-* [Aggregating Falcon Signatures with LaBRADOR](https://eprint.iacr.org/2024/311.pdf)
+* [Aggregating Falcon Signatures with LaBRADOR](https://eprint.iacr.org/2024/311)
 * [a16z crypto: lattice SNARK aggregation](https://a16zcrypto.com/posts/article/fast-post-quantum-signature-aggregation-with-lattice-snarks)
 * [Stellar discussion #1830: Falcon and LaBRADOR](https://github.com/orgs/stellar/discussions/1830)
-* [SoK: Post-Quantum Multi-Party Signature Aggregation](https://eprint.iacr.org/2026/2222.pdf)
+* [SoK: The Landscape of Post-Quantum Multi-Party Signature Aggregation](https://eprint.iacr.org/2026/2222)
 * [GOAT research: survey of Ethereum's post-quantum consensus](https://hackmd.io/@goatresearch/H1G2tOCwGx)
 * [Domain Specific Post Quantum Signatures for Blockchains](https://arxiv.org/pdf/2609.24689)
 * [BNB Chain: BSC post-quantum migration report](https://www.bnbchain.org/en/blog/bsc-post-quantum-cryptography-migration-report)
@@ -410,3 +413,16 @@ Patterns:
 * [cometbft/cometbft v0.40.0](https://github.com/cometbft/cometbft/tree/v0.40.0)
 * [pornin/go-fn-dsa](https://github.com/pornin/go-fn-dsa)
 * [Indra4091/falconGo](https://github.com/Indra4091/falconGo)
+* [NIST pqc-forum: New plan for FN-DSA](https://groups.google.com/a/list.nist.gov/g/pqc-forum/c/7z-y5qp-W2Y)
+* [Unchained: Solana aims for recovery keys by March 2027](https://unchainedcrypto.com/solana-puts-a-date-on-quantum-defense-aiming-for-recovery-keys-on-mainnet-by-march-2027/)
+* [Crypto Briefing: Tron post-quantum signatures on testnet](https://cryptobriefing.com/tron-post-quantum-signatures-testnet/)
+* [Crypto Briefing: BNB Chain post-quantum roadmap](https://cryptobriefing.com/bnb-chain-post-quantum-security-roadmap/)
+* [Crypto Briefing: Ethereum pqai27 proposal](https://cryptobriefing.com/ethereum-post-quantum-pqai27-2027-target/)
+* [Ethereum Foundation: protocol priorities](https://blog.ethereum.org/2026/09/07/protocol-priorities)
+* [Crypto Briefing: Avalanche quantum resistance](https://cryptobriefing.com/avalanche-quantum-resistance-efforts/)
+* [KuCoin: Cardano post-quantum migration roadmap](https://www.kucoin.com/news/flash/cardano-publishes-post-quantum-migration-roadmap)
+* [Hedera: post-quantum cryptography and blockchain](https://hedera.com/blog/post-quantum-cryptography-and-blockchain/)
+* [Polkadot Fellows RFCs](https://polkadot-fellows.github.io/RFCs/print.html)
+* [Algorand v5.0.0](https://algorand.co/blog/algorand-v5.0.0-is-here.-heres-what-it-means-for-you)
+* [Algorand: state proofs](https://dev.algorand.co/concepts/protocol/state-proofs)
+* [Blockstream: SHRINCS](https://blog.blockstream.com/shrincs-324-byte-stateful-post-quantum-signatures-with-static-backups)
