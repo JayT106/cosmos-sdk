@@ -2,6 +2,14 @@
 
 Research notes by Jay Tseng, 2026-12-09. Prompted by [cosmos/cosmos-sdk#26872](https://github.com/cosmos/cosmos-sdk/pull/26872).
 
+## TL;DR
+
+* **Scheme:** keep ML-DSA-65 as the default. Add Falcon (FN-DSA) as a second key type once FIPS 206 is final.
+* **Cost:** the problem is bytes, not CPU. A 100-validator commit grows from 10.6 KB to 335 KB per block.
+* **Aggregation:** not worth building now. At 100 validators the best proof saves 1.5x, less than Falcon would.
+* **Cheap wins:** store each commit once (3x), trim IBC updates (3.3x), and prune old signatures (137x on stored commits).
+* **Checkpoints:** an ML-DSA checkpoint every 100 blocks cuts commit bytes per block 26x. Safety between checkpoints is classical, and the prototype has open gaps.
+
 ## Summary
 
 * ML-DSA-65 is the most practical signature scheme standardized today. It is not the most compact.
